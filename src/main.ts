@@ -1,7 +1,8 @@
-import { readOfflinePacket, explainReceipt } from './desk/inspection.js';
+import { readOfflinePacket, explainReceipt, explainPermitLink } from './desk/inspection.js';
 import { CollectionDesk } from './desk/desk.js';
 import { createDeskServer } from './desk/server.js';
 import { verifyReceipt } from './custody/receipt.js';
+import { verifyPermit } from './custody/permit.js';
 import { decodeSurvey } from './protocol/survey.js';
 import { MAX_PACKET, integer } from './protocol/format.js';
 
@@ -69,8 +70,42 @@ async function run(args: string[]): Promise<void> {
       }
       return;
     }
+    case 'verify-permit':
+    case 'verify-transport':
+    case 'verify-transport-receipt': {
+      if (args.length !== 2) {
+        throw new Error('Usage: npm start -- verify-permit PERMIT');
+      }
+      const permit = verifyPermit(await readOfflinePacket(args[1], MAX_PACKET + 32), loadKey());
+      console.log(JSON.stringify(permit, null, 2));
+      return;
+    }
+    case 'check-link':
+    case 'check-permit':
+    case 'check-transport':
+    case 'check-transport-link':
+    case 'verify-link': {
+      if (args.length !== 3 && args.length !== 4) {
+        throw new Error('Usage: npm start -- check-link PERMIT RECEIPT [RETURN_SURVEY]');
+      }
+      const key = loadKey();
+      const permitBytes = await readOfflinePacket(args[1], MAX_PACKET + 32);
+      const receiptBytes = await readOfflinePacket(args[2], MAX_PACKET + 32);
+      const permit = verifyPermit(permitBytes, key);
+      const receipt = verifyReceipt(receiptBytes, key);
+      const returned = args[3]
+        ? decodeSurvey(await readOfflinePacket(args[3], MAX_PACKET))
+        : undefined;
+      const result = explainPermitLink(permit, receipt, receiptBytes, returned);
+      console.log(JSON.stringify(result, null, 2));
+      if (!result.consistent) {
+        process.exitCode = 2;
+      }
+      return;
+    }
     default:
-      throw new Error('Usage: npm start -- serve | verify RECEIPT | inspect-survey SURVEY | check-pair RECEIPT ARRIVAL RETURN');
+      throw new Error('Usage: npm start -- serve | verify RECEIPT | inspect-survey SURVEY | '
+        + 'check-pair RECEIPT ARRIVAL RETURN | verify-permit PERMIT | check-link PERMIT RECEIPT [RETURN]');
   }
 }
 

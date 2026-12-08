@@ -167,7 +167,17 @@ export class Writer {
   }
 }
 
-export type PacketKind = 'survey' | 'handoff';
+export type PacketKind = 'survey' | 'handoff' | 'transport';
+
+export function purposeType(kind: PacketKind): number {
+  if (kind === 'survey') {
+    return 1;
+  }
+  if (kind === 'handoff') {
+    return 2;
+  }
+  return 3;
+}
 
 export function encodeEnvelope(kind: PacketKind, records: readonly Buffer[]): Buffer {
   integer(records.length, 'number of records', 1, MAX_ITEMS);
@@ -186,7 +196,7 @@ export function encodeEnvelope(kind: PacketKind, records: readonly Buffer[]): Bu
   const header = Buffer.alloc(HEADER_BYTES);
   magic.copy(header);
   header[4] = 1;
-  header[5] = kind === 'survey' ? 1 : 2;
+  header[5] = purposeType(kind);
   header.writeUInt16LE(records.length, 6);
   header.writeUInt32LE(data.length, 8);
   const signed = Buffer.concat([header, data]);
@@ -209,7 +219,7 @@ export function decodeEnvelope(bytes: Buffer, kind: PacketKind): Envelope {
   if (reader.byte() !== 1) {
     throw new DeskFault('invalid', 'unsupported packet version', 4);
   }
-  const type = kind === 'survey' ? 1 : 2;
+  const type = purposeType(kind);
   if (reader.byte() !== type) {
     throw new DeskFault('invalid', 'packet has the wrong purpose', 5);
   }

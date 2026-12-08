@@ -2,7 +2,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { DeskFault, MAX_PACKET, type FaultCode } from '../protocol/format.js';
 import { CollectionDesk } from './desk.js';
 import { body, clearance, handoff, institution, instrument, jsonBody, loan, numericParameter,
-  registerFilter } from './http-input.js';
+  permitForHandoff, permitRequest, registerFilter } from './http-input.js';
 
 const failureStatus: Record<FaultCode, number> = {
   invalid: 400,
@@ -64,9 +64,22 @@ async function route(desk: CollectionDesk, req: IncomingMessage, res: ServerResp
     if (surveyId) {
       return send(res, 200, desk.intake.packet(surveyId));
     }
+    const surveyReview = pathId(path, /^\/surveys\/([^/]+)\/review$/);
+    if (surveyReview) {
+      return send(res, 200, desk.conservation.get(surveyReview));
+    }
     const handoffId = pathId(path, /^\/handoffs\/([^/]+)\/receipt$/);
     if (handoffId) {
       return send(res, 200, desk.custody.receipt(handoffId));
+    }
+    const handoffPermit = pathId(path, /^\/handoffs\/([^/]+)\/permit$/);
+    if (handoffPermit) {
+      return send(res, 200, desk.custody.permitForHandoff(handoffPermit));
+    }
+    const permitDownload = pathId(path,
+      /^\/(?:transport-permits|permits|outbound-permits|transport-receipts|transport)\/([^/]+)\/(?:permit|receipt)$/);
+    if (permitDownload) {
+      return send(res, 200, desk.custody.permit(permitDownload));
     }
   }
   if (req.method === 'POST') {
@@ -99,6 +112,24 @@ async function route(desk: CollectionDesk, req: IncomingMessage, res: ServerResp
       const request = handoff(await jsonBody(req));
       const issued = desk.custody.issue(request);
       return send(res, issued.repeated ? 200 : 201, issued.receipt);
+    }
+    if (path === '/transport-permits' || path === '/permits' ||
+        path === '/transport' || path === '/transport-receipts' || path === '/outbound-permits') {
+      const input = permitRequest(await jsonBody(req));
+      const issued = desk.custody.issuePermit(input);
+      return send(res, issued.repeated ? 200 : 201, issued.permit);
+    }
+    const handoffPermitPost = pathId(path, /^\/handoffs\/([^/]+)\/permit$/);
+    if (handoffPermitPost) {
+      const input = permitForHandoff(await jsonBody(req));
+      const issued = desk.custody.issuePermit({ ...input, handoffId: handoffPermitPost });
+      return send(res, issued.repeated ? 200 : 201, issued.permit);
+    }
+    const transportAliasPost = pathId(path, /^\/transport(?:-receipts|-permits)?\/([^/]+)\/(?:permit|receipt)$/);
+    if (transportAliasPost) {
+      const input = permitForHandoff(await jsonBody(req));
+      const issued = desk.custody.issuePermit({ ...input, handoffId: transportAliasPost });
+      return send(res, issued.repeated ? 200 : 201, issued.permit);
     }
   }
   throw new DeskFault('missing', 'route not found');

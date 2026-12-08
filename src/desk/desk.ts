@@ -1,5 +1,6 @@
 import { Conservation } from '../conservation/assessment.js';
 import { Custody } from '../custody/handoff.js';
+import { TransportDesk } from '../custody/transport.js';
 import { Catalogue } from '../register/catalog.js';
 import { CollectionDatabase } from '../register/database.js';
 import { Intake } from '../register/intake.js';
@@ -24,6 +25,7 @@ export class CollectionDesk {
   readonly conservation: Conservation;
   readonly intake: Intake;
   readonly custody: Custody;
+  readonly transport: TransportDesk;
   private readonly db: CollectionDatabase;
 
   constructor(location: string, key: Buffer) {
@@ -33,6 +35,7 @@ export class CollectionDesk {
       this.conservation = new Conservation(this.db, this.catalogue);
       this.intake = new Intake(this.db, this.catalogue, this.conservation);
       this.custody = new Custody(this.db, this.catalogue, this.conservation, key);
+      this.transport = new TransportDesk(this.custody);
     } catch (error) {
       this.db.close();
       throw error;
@@ -45,15 +48,21 @@ export class CollectionDesk {
       const surveys = this.intake.timeline(id);
       const latest = surveys.findLast(survey => survey.phase === 'return');
       const assessment = latest ? this.conservation.get(latest.id) : null;
-      const handoff = this.db.query.prepare(
+      const handoffRow = this.db.query.prepare(
         'SELECT id,issued_at AS issuedAt FROM handoffs WHERE object_id=?',
-      ).get(id);
+      ).get(id) as { id: string; issuedAt: number } | undefined;
+      const transportRow = this.db.query.prepare(
+        'SELECT id,handoff_id AS handoffId,issued_at AS issuedAt FROM transport_permits WHERE object_id=?',
+      ).get(id) as { id: string; handoffId: string | null; issuedAt: number } | undefined;
       return {
         loan,
         zones: this.catalogue.zones(id),
         surveys,
         assessment,
-        handoff: handoff ?? null,
+        handoff: handoffRow ? { id: handoffRow.id, issuedAt: handoffRow.issuedAt } : null,
+        transport: transportRow
+          ? { id: transportRow.id, handoffId: transportRow.handoffId, issuedAt: transportRow.issuedAt }
+          : null,
       };
     });
   }

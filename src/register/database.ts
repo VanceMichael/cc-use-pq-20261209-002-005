@@ -84,6 +84,15 @@ CREATE TABLE IF NOT EXISTS handoffs (
   issued_at INTEGER NOT NULL,
   receipt BLOB NOT NULL
 ) STRICT;
+CREATE TABLE IF NOT EXISTS transport_permits (
+  id TEXT PRIMARY KEY,
+  request_sha TEXT NOT NULL,
+  handoff_id TEXT UNIQUE REFERENCES handoffs(id),
+  object_id TEXT NOT NULL REFERENCES objects(id),
+  survey_id TEXT NOT NULL REFERENCES surveys(id),
+  issued_at INTEGER NOT NULL,
+  permit BLOB NOT NULL
+) STRICT;
 CREATE TABLE IF NOT EXISTS actions (
   sequence INTEGER PRIMARY KEY,
   object_id TEXT NOT NULL REFERENCES objects(id),
@@ -92,7 +101,18 @@ CREATE TABLE IF NOT EXISTS actions (
   action_time INTEGER NOT NULL
 ) STRICT;`;
 
-const schemaVersion = 1;
+const schemaVersion = 2;
+
+const transportPermitSchema = `
+CREATE TABLE IF NOT EXISTS transport_permits (
+  id TEXT PRIMARY KEY,
+  request_sha TEXT NOT NULL,
+  handoff_id TEXT UNIQUE REFERENCES handoffs(id),
+  object_id TEXT NOT NULL REFERENCES objects(id),
+  survey_id TEXT NOT NULL REFERENCES surveys(id),
+  issued_at INTEGER NOT NULL,
+  permit BLOB NOT NULL
+) STRICT;`;
 
 export class CollectionDatabase {
   readonly query: DatabaseSync;
@@ -101,13 +121,21 @@ export class CollectionDatabase {
     this.query = new DatabaseSync(location, { enableForeignKeyConstraints: true });
     try {
       this.query.exec('PRAGMA busy_timeout=1500; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;');
-      const row = this.query.prepare('PRAGMA user_version').get();
-      if (row?.user_version === 0) {
+      const row = this.query.prepare('PRAGMA user_version').get() as { user_version?: number } | undefined;
+      const version = Number(row?.user_version ?? 0);
+      if (version === 0) {
         this.write(() => {
           this.query.exec(schema);
           this.query.exec(`PRAGMA user_version = ${schemaVersion}`);
         });
-      } else if (row?.user_version !== schemaVersion) {
+      } else if (version === 1) {
+        // Snapshot v1 databases hold the original handoff credentials; add the
+        // transport permit table without touching any existing credential.
+        this.write(() => {
+          this.query.exec(transportPermitSchema);
+          this.query.exec(`PRAGMA user_version = ${schemaVersion}`);
+        });
+      } else if (version !== schemaVersion) {
         throw new DeskFault('unavailable', 'database schema version is unsupported');
       }
     } catch (error) {

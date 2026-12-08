@@ -5,7 +5,8 @@ import { arrival, heldSurvey, request, sampleKey, setup } from './scenario.js';
 import { createDeskServer } from '../src/desk/server.js';
 import { decodeSurvey, encodeSurvey } from '../src/protocol/survey.js';
 import { verifyReceipt } from '../src/custody/receipt.js';
-import { explainReceipt } from '../src/desk/inspection.js';
+import { verifyPermit } from '../src/custody/permit.js';
+import { explainReceipt, explainPermitLink } from '../src/desk/inspection.js';
 
 const desk = setup();
 const server = createDeskServer(desk);
@@ -36,6 +37,11 @@ try {
   response = await post('/handoffs', request);
   assert.equal(response.status, 409);
   await response.json();
+  const blockedPermit = await post('/transport-permits', {
+    id: 'PERMIT-BLOCKED', objectId: 'DRUM-17', seal: request.seal, issuedAt: 450,
+  });
+  assert.equal(blockedPermit.status, 409);
+  assert.match((await blockedPermit.json()).error, /review blocks transport/);
   response = await post('/surveys/RET-1/clearance', {
     reviewer: 'CURATOR', institution: 'OWNER', evidence: '实物现场复核，无须隔离保管', decidedAt: 450,
   });
@@ -48,11 +54,39 @@ try {
   assert.equal(receipt.clearedBy, 'CURATOR');
   const check = explainReceipt(receipt, decodeSurvey(first), decodeSurvey(end));
   assert.equal(check.consistent, true);
+
+  // The outbound transport counter gets the minimized permit from the same return decision.
+  response = await post('/transport-permits', { id: 'PERMIT-1', handoffId: request.id, issuedAt: 520 });
+  assert.equal(response.status, 201);
+  const permitBytes = Buffer.from(await response.arrayBuffer());
+  const permit = verifyPermit(permitBytes, sampleKey);
+  assert.equal(permit.id, 'PERMIT-1');
+  assert.equal(permit.handoffId, receipt.id);
+  assert.equal(permit.seal, request.seal);
+  assert.equal(permit.objectId, 'DRUM-17');
+  assert.equal(permit.objectLabel, '借展铜鼓甲');
+  assert.equal(permit.release, 'released');
+  assert.equal(permit.basis, 'reviewed');
+  assert.equal(permit.zones.length, 3);
+  assert.ok(permit.zones.every(zone =>
+    zone.disposition === 'within-tolerance' || zone.disposition === 'reviewed'));
+  assert.ok(!permitBytes.includes(Buffer.from('实物现场复核，无须隔离保管', 'utf8')));
+  const link = explainPermitLink(permit, receipt, bytes, decodeSurvey(end));
+  assert.equal(link.consistent, true);
+  const permitDownload = Buffer.from(
+    await (await fetch(base + '/transport-permits/PERMIT-1/permit')).arrayBuffer(),
+  );
+  assert.deepEqual(permitDownload, permitBytes);
+
   response = await fetch(base + '/loans/DRUM-17');
   const view = await response.json();
   assert.equal(view.loan.custodian, 'OWNER');
   assert.equal(view.loan.status, 'returned');
-  console.log(JSON.stringify({ handoff: receipt.id, custody: view.loan.custodian, audit: check }));
+  assert.equal(view.transport.id, 'PERMIT-1');
+  console.log(JSON.stringify({
+    handoff: receipt.id, permit: permit.id, custody: view.loan.custodian,
+    audit: check, link,
+  }));
 } finally {
   server.close();
   server.closeAllConnections();

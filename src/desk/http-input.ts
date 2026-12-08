@@ -2,7 +2,7 @@ import type { IncomingMessage } from 'node:http';
 import { DeskFault, integer, token } from '../protocol/format.js';
 import { METRICS, type Metric } from '../protocol/survey.js';
 import type { Clearance } from '../conservation/assessment.js';
-import type { HandoffRequest } from '../custody/handoff.js';
+import type { HandoffRequest, PermitRequest } from '../custody/handoff.js';
 import type { Institution, Instrument, LoanPlan, ZonePolicy } from '../register/catalog.js';
 import type { RegisterFilter } from './desk.js';
 
@@ -124,6 +124,42 @@ export function handoff(input: JsonObject): HandoffRequest {
     to: string(input, 'to'),
     issuedAt: number(input, 'issuedAt'),
     seal: string(input, 'seal'),
+  };
+}
+
+export function permitRequest(input: JsonObject): PermitRequest {
+  const result: PermitRequest = {
+    id: string(input, 'id'),
+    issuedAt: number(input, 'issuedAt'),
+  };
+  for (const field of ['handoffId', 'objectId', 'surveyId', 'seal', 'from', 'to'] as const) {
+    const value = input[field];
+    if (value !== undefined) {
+      if (typeof value !== 'string') {
+        throw new DeskFault('invalid', `${field} must be a string`);
+      }
+      if (field === 'handoffId') {
+        result.handoffId = value;
+      } else if (field === 'objectId') {
+        result.objectId = value;
+      } else if (field === 'surveyId') {
+        result.surveyId = value;
+      } else if (field === 'seal') {
+        result.seal = value;
+      } else if (field === 'from') {
+        result.from = value;
+      } else {
+        result.to = value;
+      }
+    }
+  }
+  return result;
+}
+
+export function permitForHandoff(input: JsonObject): Pick<PermitRequest, 'id' | 'issuedAt'> {
+  return {
+    id: string(input, 'id'),
+    issuedAt: number(input, 'issuedAt'),
   };
 }
 
